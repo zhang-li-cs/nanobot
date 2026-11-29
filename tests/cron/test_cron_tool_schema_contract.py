@@ -91,3 +91,15 @@ async def test_invalid_action_returns_tool_error_and_allows_correction(registry)
     assert "action:" in result and "string" in result
     assert arguments == {"action": ["list"]}
     assert await registry.execute("cron", {"action": "list"}) == "No scheduled jobs."
+
+
+class TestRunSchemaContract:
+    def test_run_with_job_id_accepted(self, registry: ToolRegistry) -> None:
+        _, _, err = registry.prepare_call("cron", {"action": "run", "job_id": "abc"})
+        assert err is None
+
+    def test_run_schema_has_no_force_parameter(self, registry: ToolRegistry) -> None:
+        definition = next(
+            d for d in registry.get_definitions() if d["function"]["name"] == "cron"
+        )
+        assert "force" not in definition["function"]["parameters"]["properties"]

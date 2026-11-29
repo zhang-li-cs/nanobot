@@ -82,3 +82,9 @@ Updates preserve the task ID, linked chat, history, enabled state, and automatic
 Use `cron(action="history", job_id="...", limit=5)` to inspect recent executions, newest first. Each entry includes its time, status, duration in milliseconds, and any error. `job_id` is required; `limit` defaults to 5 and accepts 1–20. Listing jobs still shows only the last run.
 
 History can be inspected for disabled jobs too. The scheduler retains at most 20 runs per job; deleted jobs, including automatically deleted one-time tasks, cannot be queried. This reads execution records, not task output or delivery receipts.
+
+## Run a Task Now
+
+Use `cron(action="run", job_id="...")` to trigger an existing task immediately without changing its schedule. The run is queued; its reply goes to the task's linked chat and the outcome appears in `cron(action="history", job_id="...")`.
+
+Only enabled tasks with a linked chat can be run. Disabled tasks do not run — ask the user whether the task should be turned back on before enabling it. System-managed tasks cannot be run, and a task cannot be started from inside another scheduled task.

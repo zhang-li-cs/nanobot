@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime
 from typing import Any
+
+from loguru import logger
 
 from nanobot.agent.tools.base import Tool, ToolResult, tool_parameters
 from nanobot.agent.tools.context import ToolContext, current_request_context
@@ -20,7 +23,7 @@ from nanobot.cron.types import CronJob, CronJobState, CronSchedule
 
 _CRON_PARAMETERS = tool_parameters_schema(
     action=StringSchema(
-        "Action to perform", enum=["add", "list", "remove", "update", "enable", "disable", "history"]
+        "Action to perform", enum=["add", "list", "remove", "update", "enable", "disable", "history", "run"]
     ),
     name=StringSchema("Job label; generated from message for add if omitted."),
     message=StringSchema(
@@ -42,7 +45,7 @@ _CRON_PARAMETERS = tool_parameters_schema(
         "Naive values use the tool's default timezone."
     ),
     job_id=StringSchema(
-        "REQUIRED when action='remove', 'update', 'enable', 'disable', or 'history'. "
+        "REQUIRED when action='remove', 'update', 'enable', 'disable', 'history', or 'run'. "
         "Job ID (obtain via action='list')."
     ),
     include_disabled=BooleanSchema(description="Include disabled jobs when action='list'."),
@@ -109,7 +112,8 @@ class CronTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Schedule reminders and recurring tasks. Actions: add, list, remove, update, enable, disable, history. "
+            "Schedule reminders and recurring tasks. Actions: add, list, remove, update, enable, disable, history, run. "
+            "run queues an existing job for immediate execution and returns without waiting for it to finish. "
             f"New cron schedules and naive ISO times default to {self._default_timezone}. "
             "Updates retain the existing cron timezone when tz is omitted."
         )
@@ -121,7 +125,7 @@ class CronTool(Tool):
         action = params.get("action")
         if action == "add" and not str(params.get("message") or "").strip():
             errors.append("message is required when action='add'")
-        if action in {"remove", "update", "enable", "disable", "history"} and not str(params.get("job_id") or "").strip():
+        if action in {"remove", "update", "enable", "disable", "history", "run"} and not str(params.get("job_id") or "").strip():
             errors.append(f"job_id is required when action='{action}'")
         return errors
 
@@ -143,6 +147,11 @@ class CronTool(Tool):
             if request is not None and is_cron_turn(request.metadata):
                 return ToolResult.error("Error: cannot schedule new jobs from within a cron job execution")
             return self._add_job(name, message or "", every_seconds, cron_expr, tz, at)
+        elif action == "run":
+            request = current_request_context()
+            if request is not None and is_cron_turn(request.metadata):
+                return ToolResult.error("Error: cannot run jobs from within a cron job execution")
+            return self._queue_run(job_id)
         elif action == "list":
             return self._list_jobs(include_disabled=include_disabled)
         elif action == "remove":
@@ -355,6 +364,36 @@ class CronTool(Tool):
             if run.error:
                 lines.append(f"  Error: {run.error}")
         return "\n".join(lines)
+
+    def _queue_run(self, job_id: str | None) -> str:
+        if not job_id:
+            return ToolResult.error("Error: job_id is required for run")
+        job = self._cron.get_job(job_id)
+        if job is None:
+            return ToolResult.error(f"Error: job {job_id} not found")
+        if job.payload.kind == "system_event":
+            return ToolResult.error(
+                "Error: system-managed cron jobs are protected; change their configuration instead"
+            )
+        if not is_bound_cron_job(job):
+            return ToolResult.error(
+                f"Error: job {job_id} has no linked chat; recreate it from a chat session"
+            )
+        if not job.enabled:
+            return ToolResult.error(f"Error: job {job_id} is disabled")
+        task = asyncio.create_task(self._cron.run_job(job.id, force=False))
+        task.add_done_callback(self._log_run_result)
+        return f"Queued job '{job.name}' (id: {job.id})"
+
+    @staticmethod
+    def _log_run_result(task: asyncio.Task[bool]) -> None:
+        try:
+            ran = task.result()
+        except Exception:
+            logger.exception("Cron tool run-now task failed")
+            return
+        if not ran:
+            logger.warning("Cron tool run-now task did not execute")
 
     def _remove_job(self, job_id: str | None) -> str:
         if not job_id:

@@ -47,6 +47,7 @@ from nanobot.providers.openai_responses.errors import (
     response_error_details,
 )
 from nanobot.providers.registry import KIMI_K3_MODELS
+from nanobot.providers.tool_schema import adapt_tool_definitions
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI as AsyncOpenAIType
@@ -977,7 +978,7 @@ class OpenAICompatProvider(LLMProvider):
                 kwargs.pop("reasoning_effort", None)
 
         if tools:
-            kwargs["tools"] = tools
+            kwargs["tools"] = adapt_tool_definitions(tools, model_name)
             kwargs["tool_choice"] = tool_choice or "auto"
 
         # Backfill reasoning_content="" on assistants missing it: DeepSeek

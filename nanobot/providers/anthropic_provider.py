@@ -21,6 +21,7 @@ from nanobot.providers.base import (
     tool_arguments_object_for_replay,
 )
 from nanobot.providers.images import prepare_message_images
+from nanobot.providers.tool_schema import adapt_tool_definitions
 
 if TYPE_CHECKING:
     from nanobot.providers.registry import ProviderSpec
@@ -507,7 +508,10 @@ class AnthropicProvider(LLMProvider):
 
 
     @staticmethod
-    def _convert_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    def _convert_tools(
+        tools: list[dict[str, Any]] | None, model: str | None,
+    ) -> list[dict[str, Any]] | None:
+        tools = adapt_tool_definitions(tools, model)
         if not tools:
             return None
         result: list[dict[str, Any]] = []
@@ -609,7 +613,7 @@ class AnthropicProvider(LLMProvider):
                 for msg in messages
             ]
         system, anthropic_msgs = self._convert_messages(self._sanitize_empty_content(messages))
-        anthropic_tools = self._convert_tools(tools)
+        anthropic_tools = self._convert_tools(tools, model_name)
 
         if supports_caching:
             system, anthropic_msgs, anthropic_tools = self._apply_cache_control(
